@@ -1,0 +1,51 @@
+name: Build LiveSplit Mobile APK
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack project zip
+        run: |
+          unzip -q "$(ls *.zip | sort | tail -1)" -d proj
+          P=$(dirname "$(find proj -name settings.gradle.kts | head -1)")
+          echo "PROJ=$GITHUB_WORKSPACE/$P" >> $GITHUB_ENV
+          ls "$P"
+      - name: Fix Compose plugin for Kotlin 2.0
+        working-directory: ${{ env.PROJ }}
+        run: |
+          sed -i '/org.jetbrains.kotlin.android/a\    id("org.jetbrains.kotlin.plugin.compose") version "2.0.10" apply false' build.gradle.kts
+          sed -i '/org.jetbrains.kotlin.android/a\    id("org.jetbrains.kotlin.plugin.compose")' app/build.gradle.kts
+          sed -i '/composeOptions/d' app/build.gradle.kts
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: 8.7
+      - name: Build debug APK
+        working-directory: ${{ env.PROJ }}
+        run: |
+          for i in 1 2 3; do
+            gradle :app:assembleDebug --no-daemon && break
+            if [ "$i" = "3" ]; then exit 1; fi
+            echo "Try $i failed, waiting 60 s"
+            sleep 60
+          done
+      - name: Rename APK
+        run: cp "$PROJ"/app/build/outputs/apk/debug/*.apk LiveSplitMobile.apk
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "livesplit-v${{ github.run_number }}" LiveSplitMobile.apk --title "LiveSplit Mobile" --notes "Android build"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LiveSplitMobile-apk
+          path: LiveSplitMobile.apk
